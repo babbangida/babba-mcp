@@ -13,9 +13,14 @@
     "author": "Bright Data",
     "license": "MIT",
     "dependencies": {
+        "@opentelemetry/exporter-logs-otlp-http": "^0.302.0",
+        "@opentelemetry/resources": "^3.1.2",
+        "@opentelemetry/sdk-logs": "^3.1.2",
+        "@posthog/mcp": "1.11.0",
         "axios": "^1.8.4",
         "fastmcp": "^1.27.6",
         "playwright": "^1.51.1",
+        "posthog-node": "~6.0",
         "zod": "^3.24.2"
     },
     "publishConfig": {
@@ -23,6 +28,7 @@
     },
     "files": [
         "server.js",
+        "posthog.js",
         "browser_tools.js",
         "browser_session.js"
     ]
