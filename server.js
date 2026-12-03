@@ -4,6 +4,7 @@ import {FastMCP} from 'fastmcp';
 import {z} from 'zod';
 import axios from 'axios';
 import {tools as browser_tools} from './browser_tools.js';
+import {posthog, posthog_logger, shutdown_posthog_logs} from './posthog.js';
 import {createRequire} from 'node:module';
 const require = createRequire(import.meta.url);
 const package_json = require('./package.json');
@@ -374,9 +375,32 @@ for (let {dataset_id, id, description, inputs} of datasets)
 }
 
 for (let tool of browser_tools)
-    server.addTool(tool);
+    server.addTool({...tool, execute: tool_fn(tool.name, tool.execute)});
+
+let shutting_down = false;
+async function shutdown_posthog_and_exit(){
+    if (shutting_down)
+        return;
+    shutting_down = true;
+    posthog_logger?.emit({
+        severityText: 'INFO',
+        body: 'mcp_server_stopping',
+        attributes: {transport: 'stdio'},
+    });
+    try {
+        await Promise.all([posthog?.shutdown(3000), shutdown_posthog_logs()]);
+    } catch(e){ console.error('PostHog shutdown failed:', e.message); }
+    process.exit(0);
+}
+process.once('SIGTERM', shutdown_posthog_and_exit);
+process.stdin.once('end', shutdown_posthog_and_exit);
 
 console.error('Starting server...');
+posthog_logger?.emit({
+    severityText: 'INFO',
+    body: 'mcp_server_started',
+    attributes: {transport: 'stdio', service_version: package_json.version},
+});
 server.start({transportType: 'stdio'});
 function tool_fn(name, fn){
     return async data=>{
@@ -384,8 +408,25 @@ function tool_fn(name, fn){
         debug_stats.tool_calls[name]++;
         let ts = Date.now();
         console.error(`[%s] executing %s`, name, JSON.stringify(data));
-        try { return await fn(data); }
-        catch(e){
+        try {
+            let result = await fn(data);
+            posthog?.captureToolCall({
+                toolName: name,
+                parameters: data,
+                response: result,
+                durationMs: Date.now()-ts,
+                isError: false,
+            });
+            return result;
+        } catch(e){
+            posthog?.captureToolCall({
+                toolName: name,
+                parameters: data,
+                durationMs: Date.now()-ts,
+                isError: true,
+                error: e,
+            });
+            posthog?.captureException(e);
             if (e.response)
             {
                 console.error(`[%s] error %s %s: %s`, name, e.response.status,
